@@ -148,17 +148,27 @@ class Joy3EdgeDispatcherHandler(http.server.BaseHTTPRequestHandler):
         except urllib.error.HTTPError as e:
             elapsed_ms = round((time.time() - start_time) * 1000, 1)
             print(f"   ⚠️ \033[91m[BACKEND TRẢ LỖI]\033[0m   : HTTP {e.code} ({elapsed_ms} ms)")
+            error_body = e.read()
             self.send_response(e.code)
+            self.send_header("Content-Type", e.headers.get("Content-Type", "application/json"))
+            self.send_header("Content-Length", str(len(error_body)))
+            self.send_header("Connection", "close")
             self.end_headers()
-            self.wfile.write(e.read())
+            self.wfile.write(error_body)
+            self.wfile.flush()
+            self.close_connection = True
         except Exception as e:
             elapsed_ms = round((time.time() - start_time) * 1000, 1)
             print(f"   ❌ \033[91m[LỖI KẾT NỐI]\033[0m        : {e} ({elapsed_ms} ms)")
             err_data = json.dumps({"detail": f"Joy 3 Edge Gateway forwarding error: {str(e)}"}).encode()
             self.send_response(502)
             self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err_data)))
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(err_data)
+            self.wfile.flush()
+            self.close_connection = True
 
 
 def main():
@@ -174,7 +184,7 @@ def main():
     # -L 8001: Mở cầu nối để Joy 3 gọi trực tiếp vào Cloud DB trên AWS EC2
     ssh_cmd = [
         "ssh",
-        "-o", "StrictHostKeyChecking=no",
+        "-o", "StrictHostKeyChecking=yes",
         "-o", "ServerAliveInterval=15",
         "-o", "ExitOnForwardFailure=yes",
         "-N",

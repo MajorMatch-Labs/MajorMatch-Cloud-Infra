@@ -24,6 +24,8 @@ Kho lưu trữ cấu hình hạ tầng mạng phân tán, cổng biên điều p
 
 ## 2. Hướng dẫn Khởi chạy Nhanh (Quick Start)
 
+Đối với Joy 3 chạy Ubuntu proot trong Termux, dùng [hướng dẫn Joy 3](docs/JOY3_SETUP.md). Các lệnh Docker bên dưới dành cho host có Docker daemon.
+
 ### 1. Chuẩn bị cấu hình:
 ```bash
 cp .env.example .env
