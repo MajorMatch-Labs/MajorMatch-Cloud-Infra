@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: MajorMatch durable compute queue and CloudWatch monitoring
+Parameters:
+  Namespace:
+    Type: String
+    Default: MajorMatch
+Resources:
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+  ComputeQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 172800
+      ReceiveMessageWaitTimeSeconds: 10
+      VisibilityTimeout: 600
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 12
+  GatewayLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /majormatch/${AWS::StackName}/gateway
+      RetentionInDays: 14
+  EdgeLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /majormatch/${AWS::StackName}/joy3
+      RetentionInDays: 14
+  HpcLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /majormatch/${AWS::StackName}/hpc
+      RetentionInDays: 14
+  QueueAgeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Oldest MajorMatch compute request has waited over five minutes.
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions: [{Name: QueueName, Value: !GetAtt ComputeQueue.QueueName}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 300
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+  ComputeHealthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: !Ref Namespace
+      MetricName: OllamaOnline
+      Dimensions: [{Name: Node, Value: Gateway}, {Name: Operation, Value: ComputeHealth}]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+  Dashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub ${AWS::StackName}-compute
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"SQS backlog and DLQ","metrics":[["AWS/SQS","ApproximateNumberOfMessagesVisible","QueueName","${ComputeQueue.QueueName}"],[".","ApproximateNumberOfMessagesNotVisible",".","."],[".","ApproximateNumberOfMessagesVisible",".","${DeadLetterQueue.QueueName}"]],"period":60,"stat":"Maximum"}},
+            {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"Oldest SQS message","metrics":[["AWS/SQS","ApproximateAgeOfOldestMessage","QueueName","${ComputeQueue.QueueName}"]],"period":60,"stat":"Maximum"}},
+            {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"Job latency p95","metrics":[["${Namespace}","JobDurationMs","Node","Gateway","Operation","Pdf"],[".",".",".",".",".","Assessment"],[".",".",".",".",".","Roadmap"]],"period":60,"stat":"p95"}},
+            {"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"Job failures and retries","metrics":[["${Namespace}","JobFailed","Node","Gateway","Operation","Pdf"],[".",".",".",".",".","Assessment"],[".",".",".",".",".","Roadmap"],[".","JobRetried",".",".",".","Pdf"],[".",".",".",".",".","Assessment"],[".",".",".",".",".","Roadmap"],[".","QueueErrors",".",".",".","Queue"]],"period":60,"stat":"Sum"}},
+            {"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"HPC and Ollama availability","metrics":[["${Namespace}","HpcOnline","Node","Gateway","Operation","ComputeHealth"],[".","OllamaOnline",".",".",".","."]],"period":60,"stat":"Minimum"}},
+            {"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{"region":"${AWS::Region}","title":"GPU memory MB","metrics":[["${Namespace}","GpuUsedMb","Node","Gateway","Operation","ComputeHealth"],[".","GpuTotalMb",".",".",".","."]],"period":60,"stat":"Maximum"}}
+          ]
+        }
+Outputs:
+  QueueUrl:
+    Value: !Ref ComputeQueue
+  QueueArn:
+    Value: !GetAtt ComputeQueue.Arn
+  GatewayLogGroup:
+    Value: !Ref GatewayLog
+  EdgeLogGroup:
+    Value: !Ref EdgeLog
+  HpcLogGroup:
+    Value: !Ref HpcLog

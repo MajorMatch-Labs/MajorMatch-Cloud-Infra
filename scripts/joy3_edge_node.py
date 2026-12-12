@@ -79,27 +79,29 @@ class Joy3EdgeDispatcherHandler(http.server.BaseHTTPRequestHandler):
         backend_url = f"{ACTIVE_HPC}{path}"
         desc = "Suy luận LLM (Qwen 2.5) & Tính toán Ma trận Cosine trên Legion PC"
 
-        # Bóc tách thông tin sinh viên nếu có
-        info_extra = ""
-        if body and "application/json" in self.headers.get("Content-Type", ""):
-            try:
-                payload = json.loads(body.decode("utf-8", errors="ignore"))
-                sid = payload.get("student_id", payload.get("id"))
-                maj = payload.get("target_major", payload.get("target_major_id"))
-                if sid or maj:
-                    info_extra = f" | MSSV: \033[1m{sid or 'N/A'}\033[0m | Ngành: \033[1m{maj or 'N/A'}\033[0m"
-            except Exception:
-                pass
+        identity = self.headers.get("X-Request-ID", "")
+        if len(identity) != 32 or any(char not in "0123456789abcdef" for char in identity):
+            identity = ""
+        operation = {
+            "/api/v1/profile/upload-transcript": "Pdf",
+            "/api/v1/assessment/calculate-match": "Assessment",
+            "/api/v1/roadmap/generate": "Roadmap",
+            "/api/v1/chat/stream": "Chat",
+            "/api/v1/health": "Health",
+        }.get(path.split("?", 1)[0], "Other")
+        status_code = 502
 
         # In log trực quan tại Joy 3 Terminal
         now_time = time.strftime("%H:%M:%S")
         print("\n\033[96m" + "─" * 72 + "\033[0m")
         print(f"📱 \033[1;96m[JOY 3 EDGE NODE - {now_time}]\033[0m")
-        print(f"   ▶ Yêu cầu từ Client   : \033[1m{method} {path}\033[0m{info_extra}")
+        print(f"   ▶ Yêu cầu từ Client   : {method} {operation} request_id={identity}")
         print(f"   ▶ Phân luồng điều phối: {dest_color}{dest_tier}\033[0m ({desc})")
-        print(f"   ▶ Backend chuyển tiếp : \033[90m{backend_url}\033[0m")
 
         headers = {k: v for k, v in self.headers.items() if k.lower() not in ["host", "content-length"]}
+        headers = {k: v for k, v in headers.items() if k.lower() != "x-request-id"}
+        if identity:
+            headers["X-Request-ID"] = identity
         if body:
             headers["Content-Length"] = str(len(body))
 
@@ -146,6 +148,7 @@ class Joy3EdgeDispatcherHandler(http.server.BaseHTTPRequestHandler):
                 print(f"   ◀ Kết quả phản hồi   : {st_color}{status_code} OK\033[0m ({elapsed_ms} ms, {total_bytes} bytes)")
                 print(f"   📤 \033[94m[HOÀN TẤT TRẢ CLIENT]\033[0m: Đã chuyển tiếp dữ liệu an toàn qua Edge.")
         except urllib.error.HTTPError as e:
+            status_code = e.code
             elapsed_ms = round((time.time() - start_time) * 1000, 1)
             print(f"   ⚠️ \033[91m[BACKEND TRẢ LỖI]\033[0m   : HTTP {e.code} ({elapsed_ms} ms)")
             error_body = e.read()
@@ -159,8 +162,9 @@ class Joy3EdgeDispatcherHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
         except Exception as e:
             elapsed_ms = round((time.time() - start_time) * 1000, 1)
-            print(f"   ❌ \033[91m[LỖI KẾT NỐI]\033[0m        : {e} ({elapsed_ms} ms)")
-            err_data = json.dumps({"detail": f"Joy 3 Edge Gateway forwarding error: {str(e)}"}).encode()
+            status_code = 502
+            print(f"   ❌ [LỖI KẾT NỐI] {type(e).__name__} ({elapsed_ms} ms)")
+            err_data = json.dumps({"detail": "Joy 3 could not contact the compute node."}).encode()
             self.send_response(502)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(err_data)))
@@ -169,6 +173,20 @@ class Joy3EdgeDispatcherHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(err_data)
             self.wfile.flush()
             self.close_connection = True
+        finally:
+            namespace = os.getenv("MAJORMATCH_METRICS_NAMESPACE")
+            if namespace:
+                print(json.dumps({
+                    "_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{
+                        "Namespace": namespace, "Dimensions": [["Node", "Operation"]],
+                        "Metrics": [{"Name": "RequestDurationMs", "Unit": "Milliseconds"},
+                                    {"Name": "Requests", "Unit": "Count"},
+                                    {"Name": "ServerErrors", "Unit": "Count"}],
+                    }]},
+                    "Node": "Joy3", "Operation": operation, "request_id": identity,
+                    "RequestDurationMs": (time.time() - start_time) * 1000,
+                    "Requests": 1, "ServerErrors": int(status_code >= 500),
+                }, separators=(",", ":")), flush=True)
 
 
 def main():
