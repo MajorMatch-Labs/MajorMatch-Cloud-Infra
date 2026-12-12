@@ -105,7 +105,7 @@ class Joy3EdgeDispatcherHandler(http.server.BaseHTTPRequestHandler):
 
         try:
             req = urllib.request.Request(backend_url, data=body, headers=headers, method=method)
-            with urllib.request.urlopen(req, timeout=120.0) as resp:
+            with urllib.request.urlopen(req, timeout=285.0) as resp:
                 status_code = resp.status
                 is_stream = "text/event-stream" in resp.getheader("Content-Type", "")
 
